@@ -264,3 +264,5 @@ async def test_all_domain_workflows_rules_cases_analytics_reports_simulations_an
     second = await _handle_domain_event_async("test_notif_consumer", evt_env)
     assert first["status"] == "PROCESSED"
     assert second["status"] == "DUPLICATE_IGNORED"
+
+    await dispose_engine()

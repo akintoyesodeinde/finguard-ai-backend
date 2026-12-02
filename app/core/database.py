@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator
+from contextlib import suppress
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import (
@@ -23,10 +25,23 @@ class Base(DeclarativeBase):
 
 _engine: AsyncEngine | None = None
 _session_factory: async_sessionmaker[AsyncSession] | None = None
+_engine_loop_id: int | None = None
+
+
+def _current_loop_id() -> int | None:
+    try:
+        return id(asyncio.get_running_loop())
+    except RuntimeError:
+        return None
 
 
 def get_engine() -> AsyncEngine:
-    global _engine
+    global _engine, _session_factory, _engine_loop_id
+    loop_id = _current_loop_id()
+    if _engine is not None and _engine_loop_id is not None and loop_id != _engine_loop_id:
+        # Event loop changed (e.g., pytest-asyncio function-scoped loops); rebind cleanly
+        _engine = None
+        _session_factory = None
     if _engine is None:
         settings = get_settings()
         _engine = create_async_engine(
@@ -38,14 +53,16 @@ def get_engine() -> AsyncEngine:
             pool_pre_ping=True,
             isolation_level="READ COMMITTED",
         )
+        _engine_loop_id = loop_id
     return _engine
 
 
 def get_session_factory() -> async_sessionmaker[AsyncSession]:
     global _session_factory
+    engine = get_engine()
     if _session_factory is None:
         _session_factory = async_sessionmaker(
-            bind=get_engine(),
+            bind=engine,
             class_=AsyncSession,
             expire_on_commit=False,
             autoflush=False,
@@ -55,11 +72,15 @@ def get_session_factory() -> async_sessionmaker[AsyncSession]:
 
 
 async def dispose_engine() -> None:
-    global _engine, _session_factory
-    if _engine is not None:
-        await _engine.dispose()
-        _engine = None
-        _session_factory = None
+    global _engine, _session_factory, _engine_loop_id
+    engine = _engine
+    loop_id = _engine_loop_id
+    _engine = None
+    _session_factory = None
+    _engine_loop_id = None
+    if engine is not None and (loop_id is None or loop_id == _current_loop_id()):
+        with suppress(RuntimeError):
+            await engine.dispose()
 
 
 async def get_db_session() -> AsyncIterator[AsyncSession]:

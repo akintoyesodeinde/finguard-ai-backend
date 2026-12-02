@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import uuid
 from typing import Any
@@ -25,9 +26,14 @@ class TenantRedisCache:
 
     def __init__(self) -> None:
         self._client: aioredis.Redis | None = None
+        self._loop_id: int | None = None
 
     def _get_client(self) -> aioredis.Redis:
-        if self._client is None:
+        try:
+            loop_id: int | None = id(asyncio.get_running_loop())
+        except RuntimeError:
+            loop_id = None
+        if self._client is None or (loop_id is not None and loop_id != self._loop_id):
             settings = get_settings()
             self._client = aioredis.from_url(
                 settings.REDIS_URL,
@@ -36,6 +42,7 @@ class TenantRedisCache:
                 socket_connect_timeout=1.0,
                 socket_timeout=1.0,
             )
+            self._loop_id = loop_id
         return self._client
 
     @staticmethod

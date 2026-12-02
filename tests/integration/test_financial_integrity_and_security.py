@@ -523,3 +523,5 @@ async def test_full_financial_integrity_idempotency_security_and_webhooks() -> N
             assert fb_code == 201
             assert fb_res["risk_assessment"]["scoring_mode"] == "RULES_ONLY_FALLBACK"
             assert fb_res["risk_assessment"]["recommendation"] == "REVIEW"
+
+    await dispose_engine()
