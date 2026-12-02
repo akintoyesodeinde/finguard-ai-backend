@@ -11,12 +11,11 @@ permissions:
   contents: read
 
 concurrency:
-    group: finguard-backend-${{ github.ref }}
-    cancel-in-progress: true
+  group: finguard-backend-${{ github.ref }}
+  cancel-in-progress: true
 
 env:
   PYTHON_VERSION: "3.13"
-  IMAGE_NAME: ${{ vars.DOCKERHUB_USERNAME || 'akintoyesodeinde' }}/finguard-ai-backend
 
 jobs:
   lint-type-security:
@@ -156,6 +155,9 @@ jobs:
     name: Build, Trivy Scan & Publish Backend Image
     needs: [lint-type-security, unit-ml-and-integration-tests, terraform-validate]
     runs-on: ubuntu-24.04
+    env:
+      IMAGE_NAME: ${{ vars.DOCKERHUB_USERNAME || 'akintoyesodeinde' }}/finguard-ai-backend
+      HAS_DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN != '' }}
     outputs:
       image_tag: ${{ steps.meta.outputs.tag }}
     steps:
@@ -187,14 +189,14 @@ jobs:
           severity: HIGH,CRITICAL
 
       - name: Log in to Docker Hub (main branch only)
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && secrets.DOCKERHUB_TOKEN != ''
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && env.HAS_DOCKERHUB_TOKEN == 'true'
         uses: docker/login-action@74a5d142397b4f367a81961eba4e8cd7edddf772 # v3.4.0
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Push immutable backend image to Docker Hub
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && secrets.DOCKERHUB_TOKEN != ''
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && env.HAS_DOCKERHUB_TOKEN == 'true'
         uses: docker/build-push-action@471d1dc4e07e5cdedd4c2171150001c434f0b7a4 # v6.15.0
         with:
           context: .
@@ -210,6 +212,8 @@ jobs:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.ENABLE_AWS_SANDBOX_DEPLOY == 'true'
     runs-on: ubuntu-24.04
     environment: sandbox
+    env:
+      IMAGE_NAME: ${{ vars.DOCKERHUB_USERNAME || 'akintoyesodeinde' }}/finguard-ai-backend
     permissions:
       id-token: write
       contents: read
