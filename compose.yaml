@@ -145,6 +145,7 @@ services:
     restart: unless-stopped
     env_file:
       - .env
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1"]
     ports:
       - "127.0.0.1:8000:8000"
     volumes:
@@ -163,13 +164,13 @@ services:
     networks:
       - finguard_internal
       - finguard_edge
-    mem_limit: 768m
+    mem_limit: 1024m
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/api/v1/health/live"]
       interval: 15s
       timeout: 5s
-      retries: 5
-      start_period: 20s
+      retries: 6
+      start_period: 40s
 
   finguard-worker:
     image: finguard-ai-backend:local
@@ -202,6 +203,12 @@ services:
     networks:
       - finguard_internal
     mem_limit: 512m
+    healthcheck:
+      test: ["CMD", "python", "-c", "import pathlib; assert any('celery' in p.read_bytes().decode('utf-8','ignore') for p in pathlib.Path('/proc').glob('[0-9]*/cmdline'))"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+      start_period: 25s
 
   finguard-training-worker:
     image: finguard-ai-backend:local
@@ -254,6 +261,12 @@ services:
     networks:
       - finguard_internal
     mem_limit: 256m
+    healthcheck:
+      test: ["CMD", "python", "-c", "import pathlib; assert any('outbox_publisher' in p.read_bytes().decode('utf-8','ignore') for p in pathlib.Path('/proc').glob('[0-9]*/cmdline'))"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
 
   finguard-frontend:
     image: finguard-ai-frontend:local
@@ -318,6 +331,12 @@ services:
     networks:
       - finguard_internal
     mem_limit: 512m
+    healthcheck:
+      test: ["CMD", "python", "-c", "import pathlib; assert any('celery' in p.read_bytes().decode('utf-8','ignore') for p in pathlib.Path('/proc').glob('[0-9]*/cmdline'))"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+      start_period: 25s
     profiles:
       - mlflow
       - full

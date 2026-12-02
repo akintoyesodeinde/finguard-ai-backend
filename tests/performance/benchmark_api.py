@@ -23,7 +23,7 @@ async def run_benchmark(
     read_latencies_ms: list[float] = []
     errors = 0
 
-    async with httpx.AsyncClient(base_url=base_url, timeout=15.0) as client:
+    async with httpx.AsyncClient(base_url=base_url, timeout=30.0) as client:
         t_start = time.perf_counter()
 
         async def _post_one(idx: int) -> None:
@@ -31,29 +31,32 @@ async def run_benchmark(
             async with sem:
                 t0 = time.perf_counter()
                 ref = f"PERF-TXN-{int(t_start)}-{idx:05d}"
-                resp = await client.post(
-                    "/transactions",
-                    headers={
-                        "Authorization": f"Bearer {api_bearer}",
-                        "Idempotency-Key": f"perf-{ref}",
-                    },
-                    json={
-                        "external_reference": ref,
-                        "customer_reference": f"PERF-CUST-{idx % 40}",
-                        "amount_minor": 12_500_000 + (idx * 1000),
-                        "currency": "NGN",
-                        "transaction_type": "TRANSFER",
-                        "channel": "MOBILE_BANKING",
-                        "country": "NG",
-                        "device_reference": f"perf-dev-{idx % 40}",
-                        "beneficiary_reference": f"PERF-BEN-{idx % 20}",
-                        "occurred_at": datetime.now(UTC).isoformat(),
-                    },
-                )
-                elapsed = (time.perf_counter() - t0) * 1000.0
-                if resp.status_code in {201, 202}:
-                    scoring_latencies_ms.append(elapsed)
-                else:
+                try:
+                    resp = await client.post(
+                        "/transactions",
+                        headers={
+                            "Authorization": f"Bearer {api_bearer}",
+                            "Idempotency-Key": f"perf-{ref}",
+                        },
+                        json={
+                            "external_reference": ref,
+                            "customer_reference": f"PERF-CUST-{idx % 40}",
+                            "amount_minor": 12_500_000 + (idx * 1000),
+                            "currency": "NGN",
+                            "transaction_type": "TRANSFER",
+                            "channel": "MOBILE_BANKING",
+                            "country": "NG",
+                            "device_reference": f"perf-dev-{idx % 40}",
+                            "beneficiary_reference": f"PERF-BEN-{idx % 20}",
+                            "occurred_at": datetime.now(UTC).isoformat(),
+                        },
+                    )
+                    elapsed = (time.perf_counter() - t0) * 1000.0
+                    if resp.status_code in {201, 202}:
+                        scoring_latencies_ms.append(elapsed)
+                    else:
+                        errors += 1
+                except Exception:
                     errors += 1
 
         await asyncio.gather(*[_post_one(i) for i in range(n_requests)])
