@@ -1,0 +1,53 @@
+{
+  "uid": "finguard-overview",
+  "title": "FinGuard AI — Fraud Risk & Platform Operations",
+  "tags": ["finguard", "fraud", "observability"],
+  "timezone": "utc",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "15s",
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "API Request Rate (req/s)",
+      "gridPos": { "h": 6, "w": 6, "x": 0, "y": 0 },
+      "targets": [{ "expr": "sum(rate(finguard_http_requests_total[5m]))", "refId": "A" }]
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Transaction Scoring p95 Latency (s)",
+      "gridPos": { "h": 6, "w": 6, "x": 6, "y": 0 },
+      "targets": [{ "expr": "histogram_quantile(0.95, sum(rate(finguard_fraud_scoring_duration_seconds_bucket[5m])) by (le))", "refId": "A" }]
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "ML Inference p95 Latency (s)",
+      "gridPos": { "h": 6, "w": 6, "x": 12, "y": 0 },
+      "targets": [{ "expr": "histogram_quantile(0.95, sum(rate(finguard_ml_inference_duration_seconds_bucket[5m])) by (le))", "refId": "A" }]
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "ML Fallback Activation Count",
+      "gridPos": { "h": 6, "w": 6, "x": 18, "y": 0 },
+      "targets": [{ "expr": "sum(finguard_ml_fallback_total)", "refId": "A" }]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Scored Transactions by Decision",
+      "gridPos": { "h": 9, "w": 12, "x": 0, "y": 6 },
+      "targets": [{ "expr": "sum by (decision) (rate(finguard_transactions_scored_total[5m]))", "legendFormat": "{{decision}}", "refId": "A" }]
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "HTTP 5xx Error Rate",
+      "gridPos": { "h": 9, "w": 12, "x": 12, "y": 6 },
+      "targets": [{ "expr": "sum(rate(finguard_http_requests_total{status_code=~\"5..\"}[5m]))", "legendFormat": "5xx/s", "refId": "A" }]
+    }
+  ]
+}

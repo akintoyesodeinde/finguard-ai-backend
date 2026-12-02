@@ -1,0 +1,51 @@
+{
+  "realm": "finguard",
+  "enabled": true,
+  "displayName": "FinGuard AI Sandbox Identity",
+  "sslRequired": "none",
+  "registrationAllowed": false,
+  "loginWithEmailAllowed": true,
+  "duplicateEmailsAllowed": false,
+  "resetPasswordAllowed": false,
+  "accessTokenLifespan": 900,
+  "ssoSessionIdleTimeout": 3600,
+  "ssoSessionMaxLifespan": 28800,
+  "roles": {
+    "realm": [
+      { "name": "platform_super_admin", "description": "Platform Super Admin" },
+      { "name": "institution_admin", "description": "Institution Admin" },
+      { "name": "risk_manager", "description": "Risk Manager" },
+      { "name": "fraud_analyst", "description": "Fraud Analyst" },
+      { "name": "compliance_officer", "description": "Compliance Officer" },
+      { "name": "ml_engineer", "description": "ML Engineer" },
+      { "name": "auditor", "description": "Auditor" },
+      { "name": "demo_viewer", "description": "Demo Viewer" }
+    ]
+  },
+  "clients": [
+    {
+      "clientId": "finguard-web",
+      "name": "FinGuard AI Web (Backend-Mediated PKCE)",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "secret": "finguard-local-dev-client-secret",
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "implicitFlowEnabled": false,
+      "serviceAccountsEnabled": false,
+      "redirectUris": [
+        "http://localhost:8000/api/v1/auth/callback",
+        "http://localhost:8088/api/v1/auth/callback"
+      ],
+      "webOrigins": [
+        "http://localhost:8088",
+        "http://localhost:3000",
+        "http://localhost:5173"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256"
+      }
+    }
+  ]
+}

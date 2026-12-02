@@ -1,0 +1,20 @@
+# Copy to terraform.tfvars (gitignored) and fill in your verified sandbox values.
+# NEVER commit real AWS account IDs, emails, or secrets to version control.
+
+expected_aws_account_id     = "123456789012"
+aws_region                  = "us-east-1"
+availability_zone           = "us-east-1a"
+instance_type               = "t3.large"
+root_volume_size_gb         = 40
+data_volume_size_gb         = 30
+github_owner                = "akintoyesodeinde"
+backend_repo                = "finguard-ai-backend"
+frontend_repo               = "finguard-ai-frontend"
+dockerhub_owner             = "akintoyesodeinde"
+create_github_oidc_provider = true
+enable_cognito              = true
+cognito_callback_urls       = ["https://sandbox.example.com/api/v1/auth/oidc/callback"]
+cognito_logout_urls         = ["https://sandbox.example.com/login"]
+monthly_budget_usd          = 85
+budget_alert_email          = "alerts@example.com"
+allowed_ingress_cidrs       = ["0.0.0.0/0"]

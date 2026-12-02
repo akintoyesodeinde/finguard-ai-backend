@@ -1,0 +1,103 @@
+[project]
+name = "finguard-ai-backend"
+version = "1.0.0"
+description = "FinGuard AI — Production-Grade Financial Fraud Detection, Machine Learning and Risk Intelligence Platform (Backend)"
+readme = "README.md"
+requires-python = ">=3.13,<3.14"
+dependencies = [
+    "fastapi>=0.115.0,<1.0.0",
+    "uvicorn[standard]>=0.32.0,<1.0.0",
+    "pydantic>=2.10.0,<3.0.0",
+    "pydantic-settings>=2.7.0,<3.0.0",
+    "email-validator>=2.2.0,<3.0.0",
+    "python-multipart>=0.0.19,<1.0.0",
+    "sqlalchemy[asyncio]>=2.0.36,<2.2.0",
+    "greenlet>=3.1.1,<4.0.0",
+    "asyncmy>=0.2.10,<1.0.0",
+    "pymysql>=1.1.1,<2.0.0",
+    "cryptography>=50.0.0,<52.0.0",
+    "alembic>=1.14.0,<2.0.0",
+    "redis>=5.2.0,<7.0.0",
+    "celery>=5.5.0,<6.0.0",
+    "kombu>=5.5.0,<6.0.0",
+    "PyJWT[crypto]>=2.10.0,<3.0.0",
+    "httpx>=0.28.0,<1.0.0",
+    "pyotp>=2.9.0,<3.0.0",
+    "argon2-cffi>=23.1.0,<26.0.0",
+    "boto3>=1.35.0,<2.0.0",
+    "reportlab>=4.2.5,<5.0.0",
+    "structlog>=24.4.0,<26.0.0",
+    "tenacity>=9.0.0,<10.0.0",
+    "prometheus-client>=0.21.0,<1.0.0",
+    "opentelemetry-api>=1.29.0,<2.0.0",
+    "opentelemetry-sdk>=1.29.0,<2.0.0",
+    "opentelemetry-instrumentation-fastapi>=0.50b0,<1.0.0",
+    "numpy>=2.1.0,<3.0.0",
+    "pandas>=2.2.3,<3.0.0",
+    "pandera>=0.22.0,<1.0.0",
+    "scikit-learn>=1.6.0,<2.0.0",
+    "xgboost>=2.1.3,<4.0.0",
+    "shap>=0.46.0,<1.0.0",
+    "mlflow-skinny>=2.19.0,<4.0.0",
+    "joblib>=1.4.2,<2.0.0",
+    "scipy>=1.14.0,<2.0.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3.0,<10.0.0",
+    "pytest-asyncio>=0.24.0,<2.0.0",
+    "pytest-cov>=6.0.0,<8.0.0",
+    "testcontainers[mysql,redis,rabbitmq]>=4.9.0,<5.0.0",
+    "ruff>=0.8.0,<1.0.0",
+    "mypy>=1.14.0,<2.0.0",
+    "bandit>=1.8.0,<2.0.0",
+    "pip-audit>=2.7.0,<3.0.0",
+    "locust>=2.32.0,<3.0.0",
+]
+
+[build-system]
+requires = ["hatchling>=1.25.0"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["app", "ml"]
+
+[tool.ruff]
+target-version = "py313"
+line-length = 100
+src = ["app", "ml", "tests", "scripts"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "S", "SIM", "ASYNC"]
+ignore = ["S101", "B008", "E501"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["app", "ml"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "S105", "S106", "S107", "S311"]
+"ml/**" = ["S311"]
+"scripts/**" = ["S105", "S106", "S107", "S311", "S603", "S607", "S608"]
+
+[tool.mypy]
+python_version = "3.13"
+warn_return_any = false
+warn_unused_configs = true
+ignore_missing_imports = true
+check_untyped_defs = true
+exclude = ["migrations/", "mlruns/", ".venv/"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+addopts = "-q --tb=short"
+markers = [
+    "unit: Fast pure unit tests",
+    "integration: Tests requiring MySQL 8.4, Redis, or RabbitMQ",
+    "security: Tenant isolation, auth, RBAC, maker-checker tests",
+    "ml: Machine learning dataset, leakage, evaluation, SHAP tests",
+    "contract: OpenAPI schema contract validation tests",
+    "performance: Latency and throughput benchmarks",
+]
