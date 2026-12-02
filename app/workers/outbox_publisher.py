@@ -8,24 +8,28 @@ from datetime import UTC, datetime
 
 from sqlalchemy import func, select
 
+from app.core.config import get_settings
 from app.core.database import dispose_engine, get_session_factory
 from app.core.telemetry import OUTBOX_UNPUBLISHED_EVENTS, configure_logging, get_logger
 from app.infrastructure.messaging.models import OutboxEventModel
 from app.workers.celery_app import celery_app
+from app.workers.tasks import _handle_domain_event_async
 
 logger = get_logger(__name__)
 _STOP = False
 
 
 async def publish_outbox_batch(batch_size: int = 50) -> int:
-    """Claim unpublished outbox rows with SKIP LOCKED, dispatch to RabbitMQ, mark published."""
+    """Claim unpublished outbox rows with SKIP LOCKED and dispatch via RabbitMQ or direct RDS mode."""
+    settings = get_settings()
     factory = get_session_factory()
     published_count = 0
     async with factory() as session:
         backlog = (
             await session.execute(
                 select(func.count(OutboxEventModel.id)).where(
-                    OutboxEventModel.published_at.is_(None)
+                    OutboxEventModel.published_at.is_(None),
+                    OutboxEventModel.attempts < settings.OUTBOX_MAX_ATTEMPTS,
                 )
             )
         ).scalar_one()
@@ -33,23 +37,32 @@ async def publish_outbox_batch(batch_size: int = 50) -> int:
 
         stmt = (
             select(OutboxEventModel)
-            .where(OutboxEventModel.published_at.is_(None))
+            .where(
+                OutboxEventModel.published_at.is_(None),
+                OutboxEventModel.attempts < settings.OUTBOX_MAX_ATTEMPTS,
+            )
             .order_by(OutboxEventModel.created_at.asc())
             .limit(batch_size)
             .with_for_update(skip_locked=True)
         )
         rows = list((await session.execute(stmt)).scalars().all())
         for row in rows:
+            consumer_name = f"consumer:{row.routing_key}"
             try:
-                celery_app.send_task(
-                    "finguard.process_domain_event",
-                    kwargs={
-                        "envelope": row.payload_json,
-                        "consumer_name": f"consumer:{row.routing_key}",
-                    },
-                    queue=row.routing_key,
-                    routing_key=row.routing_key,
-                )
+                if settings.LIGHTWEIGHT_OUTBOX_DIRECT_MODE:
+                    # 1 GiB EC2 micro profile: durable RDS-backed async processing without RabbitMQ.
+                    # Preserves at-least-once outbox delivery + idempotent processed_events guard.
+                    await _handle_domain_event_async(consumer_name, row.payload_json)
+                else:
+                    celery_app.send_task(
+                        "finguard.process_domain_event",
+                        kwargs={
+                            "envelope": row.payload_json,
+                            "consumer_name": consumer_name,
+                        },
+                        queue=row.routing_key,
+                        routing_key=row.routing_key,
+                    )
                 row.published_at = datetime.now(UTC).replace(tzinfo=None)
                 row.attempts += 1
                 row.last_error = None
@@ -61,6 +74,8 @@ async def publish_outbox_batch(batch_size: int = 50) -> int:
                     "outbox_publish_failed",
                     event_id=str(row.id),
                     routing_key=row.routing_key,
+                    direct_mode=settings.LIGHTWEIGHT_OUTBOX_DIRECT_MODE,
+                    attempts=row.attempts,
                     error=str(exc),
                 )
         await session.commit()

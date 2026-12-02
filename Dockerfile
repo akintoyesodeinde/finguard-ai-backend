@@ -44,7 +44,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 RUN apt-get update && apt-get install -y --no-install-recommends \
     libgomp1 \
     curl \
+    ca-certificates \
     default-mysql-client \
+    && curl -fsSL https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem -o /etc/ssl/certs/rds-global-bundle.pem \
+    && chmod 644 /etc/ssl/certs/rds-global-bundle.pem \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --gid 10001 finguard \
     && useradd --uid 10001 --gid 10001 --create-home --shell /usr/sbin/nologin finguard

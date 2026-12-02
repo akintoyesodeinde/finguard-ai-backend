@@ -1,0 +1,140 @@
+name: FinGuard AI Backend CD
+
+on:
+  workflow_run:
+    workflows: ["FinGuard AI Backend CI"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: "Immutable Docker image tag to deploy or roll back to (e.g. sha-0123456789ab; blank uses latest main SHA)"
+        required: false
+        type: string
+        default: ""
+      rollback:
+        description: "Run rollback.sh backend instead of deploy-backend.sh"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: finguard-sandbox-backend-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy-backend-sandbox:
+    name: Deploy Backend to AWS Sandbox (GitHub OIDC + SSM)
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-24.04
+    environment: sandbox
+    env:
+      DEPLOY_ENABLED: ${{ vars.ENABLE_AWS_SANDBOX_DEPLOY }}
+      IMAGE_REPO: ${{ vars.DOCKERHUB_USERNAME || 'akintoyesodeinde' }}/finguard-ai-backend
+      AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
+      AWS_DEPLOY_ROLE_ARN: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+      AWS_SANDBOX_INSTANCE_ID: ${{ vars.AWS_SANDBOX_INSTANCE_ID }}
+    steps:
+      - name: Check AWS sandbox deployment gate
+        id: gate
+        run: |
+          if [ "${DEPLOY_ENABLED}" != "true" ]; then
+            echo "active=false" >> "$GITHUB_OUTPUT"
+            echo "AWS sandbox CD is paused (ENABLE_AWS_SANDBOX_DEPLOY is not 'true')." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if [ -z "${AWS_DEPLOY_ROLE_ARN}" ] || [ -z "${AWS_SANDBOX_INSTANCE_ID}" ]; then
+            echo "ERROR: AWS_DEPLOY_ROLE_ARN and AWS_SANDBOX_INSTANCE_ID must be configured in the 'sandbox' environment." >&2
+            exit 1
+          fi
+          echo "active=true" >> "$GITHUB_OUTPUT"
+
+      - name: Resolve and validate immutable backend image tag
+        id: target
+        if: steps.gate.outputs.active == 'true'
+        env:
+          INPUT_TAG: ${{ inputs.image_tag }}
+          WORKFLOW_RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+          ROLLBACK_MODE: ${{ inputs.rollback }}
+        run: |
+          if [ -n "${INPUT_TAG}" ]; then
+            TAG="${INPUT_TAG}"
+          elif [ -n "${WORKFLOW_RUN_SHA}" ]; then
+            TAG="sha-${WORKFLOW_RUN_SHA:0:12}"
+          else
+            TAG="sha-${GITHUB_SHA:0:12}"
+          fi
+          if ! [[ "${TAG}" =~ ^[a-zA-Z0-9._-]+$ ]]; then
+            echo "ERROR: Invalid image tag '${TAG}'." >&2
+            exit 1
+          fi
+          echo "image_ref=${IMAGE_REPO}:${TAG}" >> "$GITHUB_OUTPUT"
+          echo "rollback=${ROLLBACK_MODE:-false}" >> "$GITHUB_OUTPUT"
+
+      - name: Authenticate to AWS via GitHub OIDC (FinGuardAI-Backend-DeploymentRole)
+        if: steps.gate.outputs.active == 'true'
+        uses: aws-actions/configure-aws-credentials@ececac1a45f3b08a01d2dd070d28d111c5fe6722 # v4.1.0
+        with:
+          role-to-assume: ${{ env.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+          role-session-name: finguard-backend-cd-${{ github.run_id }}
+
+      - name: Verify assumed AWS IAM identity
+        if: steps.gate.outputs.active == 'true'
+        run: aws sts get-caller-identity --output table
+
+      - name: Execute atomic SSM backend rollout, Alembic RDS migration & health verification
+        if: steps.gate.outputs.active == 'true'
+        env:
+          DEPLOY_IMAGE: ${{ steps.target.outputs.image_ref }}
+          ROLLBACK_MODE: ${{ steps.target.outputs.rollback }}
+        run: |
+          if [ "${ROLLBACK_MODE}" = "true" ]; then
+            REMOTE_CMD="/opt/finguard-ai/deployment/rollback.sh backend ${DEPLOY_IMAGE}"
+            COMMENT="FinGuard AI backend rollback to ${DEPLOY_IMAGE}"
+          else
+            REMOTE_CMD="/opt/finguard-ai/deployment/deploy-backend.sh ${DEPLOY_IMAGE}"
+            COMMENT="FinGuard AI backend deploy ${DEPLOY_IMAGE}"
+          fi
+
+          PARAMS_JSON=$(jq -nc --arg cmd "${REMOTE_CMD}" '{commands: [$cmd]}')
+          COMMAND_ID=$(aws ssm send-command \
+            --region "${AWS_REGION}" \
+            --instance-ids "${AWS_SANDBOX_INSTANCE_ID}" \
+            --document-name "AWS-RunShellScript" \
+            --timeout-seconds 600 \
+            --comment "${COMMENT}" \
+            --parameters "${PARAMS_JSON}" \
+            --query "Command.CommandId" \
+            --output text)
+
+          echo "Dispatched SSM CommandId: ${COMMAND_ID}"
+          aws ssm wait command-executed \
+            --region "${AWS_REGION}" \
+            --command-id "${COMMAND_ID}" \
+            --instance-id "${AWS_SANDBOX_INSTANCE_ID}" || true
+
+          INVOCATION=$(aws ssm get-command-invocation \
+            --region "${AWS_REGION}" \
+            --command-id "${COMMAND_ID}" \
+            --instance-id "${AWS_SANDBOX_INSTANCE_ID}" \
+            --output json)
+
+          STATUS=$(echo "${INVOCATION}" | jq -r '.Status')
+          echo "=== SSM Remote Output (Status: ${STATUS}) ==="
+          echo "${INVOCATION}" | jq -r '.StandardOutputContent'
+          ERR_OUT=$(echo "${INVOCATION}" | jq -r '.StandardErrorContent')
+          if [ -n "${ERR_OUT}" ]; then
+            echo "=== SSM Remote Stderr ===" >&2
+            echo "${ERR_OUT}" >&2
+          fi
+
+          if [ "${STATUS}" != "Success" ]; then
+            echo "ERROR: Backend SSM deployment failed with status '${STATUS}'." >&2
+            exit 1
+          fi
+          echo "Backend deployment succeeded (${DEPLOY_IMAGE}) via SSM command ${COMMAND_ID}." >> "$GITHUB_STEP_SUMMARY"

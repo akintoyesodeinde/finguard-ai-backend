@@ -1,87 +1,115 @@
 #!/usr/bin/env bash
-# FinGuard AI Sandbox EC2 Bootstrap Script (Idempotent)
-# Rendered by Terraform templatefile(); contains ZERO embedded secrets.
-# Secrets are retrieved dynamically from AWS SSM Parameter Store using the EC2 IAM instance profile.
+# FinGuard AI AWS EC2 Launch Template Bootstrap Script (Amazon Linux 2023 x86_64 — 1 GiB Micro Profile)
+# Strictly IDEMPOTENT; contains ZERO embedded secrets, passwords, or Docker Hub tokens.
+# Runtime secrets are retrieved dynamically via FinGuardAI-EC2-InstanceRole from AWS SSM Parameter Store.
 
 set -euo pipefail
+
+LOG_FILE="/var/log/finguard-bootstrap.log"
+exec > >(tee -a "$LOG_FILE") 2>&1
 
 PROJECT_NAME="${project_name}"
 ENVIRONMENT="${environment}"
 AWS_REGION="${aws_region}"
 S3_BUCKET="${s3_bucket_name}"
-LOG_GROUP="${log_group_name}"
 DOCKERHUB_OWNER="${dockerhub_owner}"
-DATA_MOUNT="${data_mount_path}"
+RDS_ENDPOINT="${rds_endpoint}"
+RDS_PORT="${rds_port}"
+RDS_DB_NAME="${rds_db_name}"
+BACKEND_TAG="${backend_tag}"
+FRONTEND_TAG="${frontend_tag}"
+ENABLE_SWAP="${enable_swap}"
 APP_DIR="/opt/finguard-ai"
 
-export DEBIAN_FRONTEND=noninteractive
+echo "[finguard-bootstrap] $(date -u +%Y-%m-%dT%H:%M:%SZ) Starting idempotent bootstrap for $${PROJECT_NAME}-$${ENVIRONMENT}"
 
-echo "[finguard-bootstrap] Starting idempotent host setup for $${PROJECT_NAME}-$${ENVIRONMENT}"
+# 1. Update OS packages & install required tools (Docker, jq, util-linux/flock, curl)
+dnf update -y --security || true
+dnf install -y docker jq util-linux curl ca-certificates
 
-# 1. Base OS packages and AWS CLI v2 / SSM prerequisites
-apt-get update -y
-apt-get install -y --no-install-recommends \
-  ca-certificates \
-  curl \
-  gnupg \
-  jq \
-  lsb-release \
-  unzip \
-  util-linux
-
-# 2. Install Docker Engine + Docker Compose v2 plugin (idempotent)
-if ! command -v docker >/dev/null 2>&1; then
-  install -m 0755 -d /etc/apt/keyrings
-  curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
-  chmod a+r /etc/apt/keyrings/docker.asc
-  echo \
-    "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu \
-    $(. /etc/os-release && echo "$VERSION_CODENAME") stable" \
-    > /etc/apt/sources.list.d/docker.list
-  apt-get update -y
-  apt-get install -y docker-ce docker-ce-cli containerd.io docker-compose-plugin
+# 2. Install Docker Compose v2 CLI plugin (idempotent)
+COMPOSE_BIN="/usr/libexec/docker/cli-plugins/docker-compose"
+if [ ! -x "$COMPOSE_BIN" ]; then
+  mkdir -p /usr/libexec/docker/cli-plugins
+  curl -fsSL "https://github.com/docker/compose/releases/download/v2.32.4/docker-compose-linux-x86_64" -o "$COMPOSE_BIN"
+  chmod +x "$COMPOSE_BIN"
 fi
+
+# 3. Configure bounded Docker JSON log rotation (protects minimal 20 GiB EBS root volume)
+mkdir -p /etc/docker
+cat <<'DOCKERCFG' > /etc/docker/daemon.json
+{
+  "log-driver": "json-file",
+  "log-opts": {
+    "max-size": "10m",
+    "max-file": "3"
+  },
+  "live-restore": true
+}
+DOCKERCFG
 
 systemctl enable --now docker
 
-# 3. Ensure AWS SSM Agent is active (no SSH port 22 exposed)
-if systemctl list-unit-files | grep -q snap.amazon-ssm-agent.amazon-ssm-agent.service; then
-  systemctl enable --now snap.amazon-ssm-agent.amazon-ssm-agent.service
+# 4. Ensure AWS Systems Manager Agent is active (no SSH port 22 exposed)
+systemctl enable --now amazon-ssm-agent
+
+# 5. Optional 1 GiB protected swapfile on encrypted gp3 EBS root volume (OOM safety cushion for 1 GiB micro)
+if [ "$${ENABLE_SWAP}" = "true" ] && [ ! -f /swapfile ]; then
+  fallocate -l 1G /swapfile || dd if=/dev/zero of=/swapfile bs=1M count=1024
+  chmod 600 /swapfile
+  mkswap /swapfile
+  swapon /swapfile
+  if ! grep -q '^/swapfile ' /etc/fstab; then
+    echo '/swapfile swap swap defaults 0 0' >> /etc/fstab
+  fi
+  sysctl -w vm.swappiness=20 || true
+  echo 'vm.swappiness=20' > /etc/sysctl.d/99-finguard-swap.conf
 fi
 
-# 4. Install AWS CLI v2 if absent (for SSM Parameter Store and S3 backup scripts)
-if ! command -v aws >/dev/null 2>&1; then
-  curl -fsSL "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o /tmp/awscliv2.zip
-  unzip -q /tmp/awscliv2.zip -d /tmp
-  /tmp/aws/install
-  rm -rf /tmp/aws /tmp/awscliv2.zip
-fi
+# 6. Create deployment directory structure & strict permissions
+mkdir -p "$${APP_DIR}/deployment" "$${APP_DIR}/certs" "$${APP_DIR}/state"
+chmod 750 "$${APP_DIR}"
 
-# 5. Format (only if unformatted) and mount persistent encrypted gp3 data EBS volume
-mkdir -p "$${DATA_MOUNT}"
-DATA_DEV=""
-for candidate in /dev/nvme1n1 /dev/xvdf /dev/sdf; do
-  if [ -b "$candidate" ]; then
-    DATA_DEV="$candidate"
+# 7. Download official Amazon RDS Global TLS CA Bundle for verified MySQL 8.4 TLS connections
+curl -fsSL "https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem" -o "$${APP_DIR}/certs/rds-global-bundle.pem"
+chmod 644 "$${APP_DIR}/certs/rds-global-bundle.pem"
+
+# 8. Download lightweight compose, Nginx config, systemd unit, and deployment scripts privately from S3
+# Bootstrap Bundle Hash: ${bootstrap_manifest_hash}
+mkdir -p "$${APP_DIR}/bootstrap"
+for attempt in 1 2 3 4 5; do
+  if aws s3 cp "s3://$${S3_BUCKET}/bootstrap/" "$${APP_DIR}/bootstrap/" --recursive --region "$${AWS_REGION}"; then
     break
   fi
+  echo "[finguard-bootstrap] Waiting for IAM instance profile / S3 bootstrap assets (attempt $${attempt}/5)..."
+  sleep 5
 done
 
-if [ -n "$DATA_DEV" ]; then
-  if ! blkid "$DATA_DEV" >/dev/null 2>&1; then
-    mkfs.ext4 -F -L finguard-data "$DATA_DEV"
-  fi
-  UUID=$(blkid -s UUID -o value "$DATA_DEV")
-  if ! grep -q "$UUID" /etc/fstab; then
-    echo "UUID=$UUID $${DATA_MOUNT} ext4 defaults,nofail 0 2" >> /etc/fstab
-  fi
-  mountpoint -q "$${DATA_MOUNT}" || mount "$${DATA_MOUNT}"
+cp "$${APP_DIR}/bootstrap/compose.aws.yaml" "$${APP_DIR}/compose.aws.yaml"
+cp "$${APP_DIR}/bootstrap/nginx.conf" "$${APP_DIR}/deployment/nginx.conf"
+cp "$${APP_DIR}/bootstrap/finguard-ai.service" /etc/systemd/system/finguard-ai.service
+cp "$${APP_DIR}/bootstrap/deploy-backend.sh" "$${APP_DIR}/deployment/deploy-backend.sh"
+cp "$${APP_DIR}/bootstrap/deploy-frontend.sh" "$${APP_DIR}/deployment/deploy-frontend.sh"
+cp "$${APP_DIR}/bootstrap/migrate-database.sh" "$${APP_DIR}/deployment/migrate-database.sh"
+cp "$${APP_DIR}/bootstrap/health-check.sh" "$${APP_DIR}/deployment/health-check.sh"
+cp "$${APP_DIR}/bootstrap/rollback.sh" "$${APP_DIR}/deployment/rollback.sh"
+
+chmod 750 "$${APP_DIR}/deployment/"*.sh
+
+# 9. Initialize immutable release manifest if absent
+MANIFEST_FILE="$${APP_DIR}/state/release-manifest.env"
+if [ ! -f "$MANIFEST_FILE" ]; then
+  cat <<EOF > "$MANIFEST_FILE"
+BACKEND_IMAGE=$${DOCKERHUB_OWNER}/finguard-ai-backend:$${BACKEND_TAG}
+FRONTEND_IMAGE=$${DOCKERHUB_OWNER}/finguard-ai-frontend:$${FRONTEND_TAG}
+PREV_BACKEND_IMAGE=
+PREV_FRONTEND_IMAGE=
+EOF
+  chmod 600 "$MANIFEST_FILE"
 fi
 
-mkdir -p "$${DATA_MOUNT}/mysql" "$${DATA_MOUNT}/mlruns" "$${DATA_MOUNT}/backups" "$${APP_DIR}"
-
-# 6. Helper script to refresh runtime .env from AWS SSM Parameter Store (SecureString)
-cat <<EOF > "$${APP_DIR}/sync-ssm-env.sh"
+# 10. Install idempotent SSM Parameter Store sync helper (retrieves runtime secrets via EC2 IAM Role)
+cat <<EOF > "$${APP_DIR}/deployment/sync-ssm-env.sh"
 #!/usr/bin/env bash
 set -euo pipefail
 umask 077
@@ -90,12 +118,24 @@ TMP_FILE="$${APP_DIR}/.env.tmp"
 PREFIX="/$${PROJECT_NAME}/$${ENVIRONMENT}/"
 
 cat <<HEADER > "\$TMP_FILE"
-# Auto-generated from AWS SSM Parameter Store (\$PREFIX)
-ENVIRONMENT=$${ENVIRONMENT}
+# Auto-generated from AWS SSM Parameter Store (Standard Tier)
+APP_ENV=sandbox
+SANDBOX_MODE=true
+ALLOW_SANDBOX_RESET=false
 AWS_REGION=$${AWS_REGION}
 S3_BUCKET_NAME=$${S3_BUCKET}
-CLOUDWATCH_LOG_GROUP=$${LOG_GROUP}
-DOCKERHUB_OWNER=$${DOCKERHUB_OWNER}
+STORAGE_BACKEND=s3
+DB_HOST=$${RDS_ENDPOINT}
+DB_PORT=$${RDS_PORT}
+DB_NAME=$${RDS_DB_NAME}
+DB_SSL_CA=/etc/ssl/certs/rds-global-bundle.pem
+DB_POOL_SIZE=3
+DB_MAX_OVERFLOW=2
+DB_POOL_RECYCLE=1800
+LIGHTWEIGHT_OUTBOX_DIRECT_MODE=true
+DISABLE_RUNTIME_ML_TRAINING=true
+ML_ARTIFACTS_DIR=/app/ml/artifacts
+PROMETHEUS_ENABLED=false
 HEADER
 
 aws ssm get-parameters-by-path \
@@ -104,39 +144,40 @@ aws ssm get-parameters-by-path \
   --with-decryption \
   --recursive \
   --query 'Parameters[*].[Name,Value]' \
-  --output text | while IFS=\$'\t' read -r key value; do
+  --output text 2>/dev/null | while IFS=\$'\t' read -r key value; do
+    [ -z "\$key" ] && continue
     short_key="\${key#\$PREFIX}"
     short_key="\${short_key^^}"
     short_key="\${short_key//\//_}"
     printf '%s=%s\n' "\$short_key" "\$value" >> "\$TMP_FILE"
 done
 
+# Optional read-only Docker Hub login if private images are configured via SSM
+if grep -q '^DOCKERHUB_READ_TOKEN=' "\$TMP_FILE" && grep -q '^DOCKERHUB_USERNAME=' "\$TMP_FILE"; then
+  DH_USER=\$(grep '^DOCKERHUB_USERNAME=' "\$TMP_FILE" | head -n1 | cut -d= -f2-)
+  DH_TOK=\$(grep '^DOCKERHUB_READ_TOKEN=' "\$TMP_FILE" | head -n1 | cut -d= -f2-)
+  echo "\$DH_TOK" | docker login -u "\$DH_USER" --password-stdin >/dev/null 2>&1 || true
+fi
+
 mv "\$TMP_FILE" "\$ENV_FILE"
 chmod 600 "\$ENV_FILE"
 EOF
-chmod 700 "$${APP_DIR}/sync-ssm-env.sh"
+chmod 700 "$${APP_DIR}/deployment/sync-ssm-env.sh"
 
-# 7. Create systemd service unit for graceful stack startup on reboot
-cat <<EOF > /etc/systemd/system/finguard.service
-[Unit]
-Description=FinGuard AI Sandbox Docker Compose Stack
-Requires=docker.service
-After=docker.service network-online.target
+# 11. Sync secrets from SSM Parameter Store (safe even if app secrets are populated right after apply)
+"$${APP_DIR}/deployment/sync-ssm-env.sh" || true
 
-[Service]
-Type=oneshot
-RemainAfterExit=yes
-WorkingDirectory=$${APP_DIR}
-ExecStartPre=$${APP_DIR}/sync-ssm-env.sh
-ExecStart=/usr/bin/docker compose -f compose.yaml up -d --remove-orphans
-ExecStop=/usr/bin/docker compose -f compose.yaml down
-TimeoutStartSec=300
-
-[Install]
-WantedBy=multi-user.target
-EOF
-
+# 12. Enable systemd service for automatic restart after EC2 reboot
 systemctl daemon-reload
-systemctl enable finguard.service
+systemctl enable finguard-ai.service
 
-echo "[finguard-bootstrap] Bootstrap complete. Ready for SSM-driven CI/CD deployment."
+# 13. Pull images and start services if RDS credentials & Docker Hub images are ready
+if grep -q '^DB_PASSWORD=' "$${APP_DIR}/.env" && grep -q '^DB_USER=' "$${APP_DIR}/.env"; then
+  systemctl start finguard-ai.service || true
+  "$${APP_DIR}/deployment/health-check.sh" || echo "[finguard-bootstrap] Initial health check deferred until SSM app secrets & images are published."
+else
+  echo "[finguard-bootstrap] Waiting for /finguard-ai/sandbox/db_user and db_password SSM parameters before starting stack."
+fi
+
+echo "[finguard-bootstrap] $(date -u +%Y-%m-%dT%H:%M:%SZ) Bootstrap completed cleanly." > "$${APP_DIR}/state/bootstrap-complete.txt"
+echo "[finguard-bootstrap] Bootstrap finished successfully."

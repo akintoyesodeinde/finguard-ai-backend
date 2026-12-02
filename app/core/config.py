@@ -4,8 +4,9 @@ from __future__ import annotations
 
 from functools import lru_cache
 from typing import Literal
+from urllib.parse import quote_plus
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -27,7 +28,15 @@ class Settings(BaseSettings):
     SANDBOX_MODE: bool = True
     ALLOW_SANDBOX_RESET: bool = False
 
-    # MySQL 8.4 LTS
+    # MySQL 8.4 LTS (supports either full DATABASE_URL or structured Amazon RDS DB_* env vars)
+    DB_HOST: str = ""
+    DB_PORT: int = Field(default=3306, ge=1, le=65535)
+    DB_NAME: str = "finguard_ai_db"
+    DB_USER: str = ""
+    DB_PASSWORD: str = ""
+    DB_SSL_CA: str = ""
+    DB_CONNECT_TIMEOUT: int = Field(default=10, ge=2, le=60)
+    DB_POOL_TIMEOUT: int = Field(default=15, ge=5, le=120)
     DATABASE_URL: str = (
         "mysql+asyncmy://finguard_app:change_me_local_mysql_password"
         "@127.0.0.1:3307/finguard_ai_db?charset=utf8mb4"
@@ -36,6 +45,7 @@ class Settings(BaseSettings):
         "mysql+pymysql://finguard_app:change_me_local_mysql_password"
         "@127.0.0.1:3307/finguard_ai_db?charset=utf8mb4"
     )
+    MIGRATION_DATABASE_URL: str = ""
     DB_POOL_SIZE: int = Field(default=15, ge=1, le=100)
     DB_MAX_OVERFLOW: int = Field(default=20, ge=0, le=100)
     DB_POOL_RECYCLE: int = Field(default=1800, ge=60)
@@ -43,12 +53,15 @@ class Settings(BaseSettings):
     # Redis
     REDIS_URL: str = "redis://:change_me_local_redis_password@127.0.0.1:6380/0"
 
-    # RabbitMQ / Celery
+    # RabbitMQ / Celery & Lightweight 1 GiB EC2 Direct RDS Outbox Mode
     CELERY_BROKER_URL: str = (
         "amqp://finguard_mq:change_me_local_rabbit_password@127.0.0.1:5673/finguard"
     )
     CELERY_RESULT_BACKEND: str = "redis://:change_me_local_redis_password@127.0.0.1:6380/1"
     CELERY_TASK_ALWAYS_EAGER: bool = False
+    LIGHTWEIGHT_OUTBOX_DIRECT_MODE: bool = False
+    OUTBOX_MAX_ATTEMPTS: int = Field(default=5, ge=1, le=20)
+    DISABLE_RUNTIME_ML_TRAINING: bool = False
 
     # Sessions, Cookies & CSRF
     SESSION_SECRET_KEY: str = (
@@ -115,6 +128,23 @@ class Settings(BaseSettings):
                 "Live Paystack secret keys (sk_live_*) are strictly prohibited in FinGuard AI."
             )
         return value
+
+    @model_validator(mode="after")
+    def assemble_rds_database_urls(self) -> Settings:
+        """Synthesize asyncmy/pymysql URLs cleanly when structured DB_HOST/DB_USER/DB_PASSWORD are set."""
+        if self.DB_HOST and self.DB_USER and self.DB_PASSWORD:
+            user_enc = quote_plus(self.DB_USER)
+            pass_enc = quote_plus(self.DB_PASSWORD)
+            db_enc = quote_plus(self.DB_NAME)
+            self.DATABASE_URL = (
+                f"mysql+asyncmy://{user_enc}:{pass_enc}@{self.DB_HOST}:{self.DB_PORT}"
+                f"/{db_enc}?charset=utf8mb4"
+            )
+            self.DATABASE_SYNC_URL = (
+                f"mysql+pymysql://{user_enc}:{pass_enc}@{self.DB_HOST}:{self.DB_PORT}"
+                f"/{db_enc}?charset=utf8mb4"
+            )
+        return self
 
     @property
     def cors_origins_list(self) -> list[str]:

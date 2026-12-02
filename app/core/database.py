@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import ssl
 from collections.abc import AsyncIterator
 from contextlib import suppress
+from pathlib import Path
+from typing import Any
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import (
@@ -26,6 +29,23 @@ class Base(DeclarativeBase):
 _engine: AsyncEngine | None = None
 _session_factory: async_sessionmaker[AsyncSession] | None = None
 _engine_loop_id: int | None = None
+
+
+def build_db_connect_args() -> dict[str, Any]:
+    """Build asyncmy connect_args with verified RDS TLS CA bundle when DB_SSL_CA is configured."""
+    settings = get_settings()
+    connect_args: dict[str, Any] = {"connect_timeout": settings.DB_CONNECT_TIMEOUT}
+    if settings.DB_SSL_CA:
+        ca_path = Path(settings.DB_SSL_CA)
+        if not ca_path.exists():
+            raise FileNotFoundError(
+                f"Configured DB_SSL_CA certificate bundle does not exist: {settings.DB_SSL_CA}"
+            )
+        ssl_ctx = ssl.create_default_context(cafile=str(ca_path))
+        ssl_ctx.check_hostname = True
+        ssl_ctx.verify_mode = ssl.CERT_REQUIRED
+        connect_args["ssl"] = ssl_ctx
+    return connect_args
 
 
 def _current_loop_id() -> int | None:
@@ -50,8 +70,10 @@ def get_engine() -> AsyncEngine:
             pool_size=settings.DB_POOL_SIZE,
             max_overflow=settings.DB_MAX_OVERFLOW,
             pool_recycle=settings.DB_POOL_RECYCLE,
+            pool_timeout=settings.DB_POOL_TIMEOUT,
             pool_pre_ping=True,
             isolation_level="READ COMMITTED",
+            connect_args=build_db_connect_args(),
         )
         _engine_loop_id = loop_id
     return _engine

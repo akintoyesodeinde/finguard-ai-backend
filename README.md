@@ -22,7 +22,7 @@
 - **Enterprise Security & Governance:**
   - OIDC Authorization Code + PKCE (`Keycloak 26` locally / `Amazon Cognito` in AWS sandbox), `HttpOnly` server-side sessions, double-submit CSRF (`X-CSRF-Token`), TOTP MFA.
   - 9 RBAC roles, 19 permissions, limited audit scopes, **maker-checker dual control** enforced in both application code and MySQL `CHECK` constraints, **SHA-256 hash-chained `audit_logs`**, and constant-time **HMAC-SHA512** Paystack Test Mode webhooks.
-- **Observability & Cloud IaC:** Structured JSON logs with secret/PII redaction, OpenTelemetry tracing, Prometheus `/metrics`, pre-provisioned Grafana dashboard, Terraform IaC (8 modules, IMDSv2, zero SSH, GitHub OIDC SSM deploy with `flock`).
+- **Observability & Ultra-Low-Cost AWS Cloud IaC:** Structured JSON logs with secret/PII redaction, OpenTelemetry tracing, Prometheus `/metrics`, pre-provisioned Grafana dashboard (local), and Free-Trial-optimized Terraform IaC (7 modules: VPC + 1 EC2 Launch Template with IMDSv2 & Standard CPU credits + 1 Private Single-AZ Amazon RDS MySQL 8.4 LTS `db.t3.micro` + 3 dedicated least-privilege IAM roles + GitHub OIDC SSM atomic deployment + `USD 0.01 / USD 1 / USD 5` AWS Budgets alerts).
 
 ---
 
@@ -124,6 +124,14 @@ terraform validate
   - [Hybrid Risk Scoring & Outbox Sequence](docs/architecture/fraud-engine.md)
   - [ML Lifecycle & State Machines](docs/architecture/ml-architecture.md)
   - [AWS Sandbox Deployment & Cost Governance](docs/architecture/aws-deployment.md)
+- **AWS Free Trial Deployment, Eligibility & Teardown:**
+  - [AWS 1 GiB Deployment Gap Analysis & Feature Matrix](docs/aws-deployment-gap-analysis.md)
+  - [AWS Free Trial / Free Tier Eligibility (`t3a.micro` vs `t3.micro` & RDS `gp2`)](docs/aws-free-tier-eligibility.md)
+  - [AWS Itemized Cost Estimation & Hidden-Charge Audit](docs/aws-cost-estimation.md)
+  - [AWS Safe Pause & Full Resource Teardown Runbook](docs/aws-resource-cleanup.md)
+- **Split CI/CD Workflows (GitHub OIDC + Docker Hub):**
+  - `.github/workflows/backend-ci.yml` (lint, mypy, bandit, MySQL 8.4 tests, Terraform/Compose validation, Trivy scan & Docker Hub publish)
+  - `.github/workflows/backend-cd.yml` (OIDC `FinGuardAI-Backend-DeploymentRole` → SSM atomic deploy, RDS TLS Alembic migration & rollback)
 - **Security & Governance:**
   - [STRIDE Threat Model](docs/security/threat-model.md)
   - [9-Role RBAC & Maker-Checker Matrix](docs/security/authorization-matrix.md)

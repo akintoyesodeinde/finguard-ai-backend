@@ -1,0 +1,17 @@
+[Unit]
+Description=FinGuard AI Lightweight AWS Sandbox Stack (1 GiB EC2 + Private RDS MySQL 8.4)
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=/opt/finguard-ai
+ExecStartPre=/opt/finguard-ai/deployment/sync-ssm-env.sh
+ExecStart=/usr/bin/env bash -c 'set -a && source /opt/finguard-ai/state/release-manifest.env && source /opt/finguard-ai/.env && set +a && docker compose -f /opt/finguard-ai/compose.aws.yaml up -d --no-build --remove-orphans'
+ExecStop=/usr/bin/docker compose -f /opt/finguard-ai/compose.aws.yaml down
+TimeoutStartSec=240
+
+[Install]
+WantedBy=multi-user.target

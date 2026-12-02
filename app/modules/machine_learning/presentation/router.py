@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.dependencies import require_permission
 from app.core.config import get_settings
 from app.core.database import get_db_session
-from app.core.exceptions import MakerCheckerViolationError, NotFoundError
+from app.core.exceptions import ConflictError, MakerCheckerViolationError, NotFoundError
 from app.core.telemetry import MODEL_FEATURE_DRIFT_SCORE
 from app.core.uuidv7 import generate_uuid7
 from app.infrastructure.messaging.events import DomainEventType
@@ -179,6 +179,12 @@ async def create_training_run(
 ) -> dict[str, Any]:
     """Execute real ML model training off the event loop and persist lineage, metrics & candidate versions."""
     settings = get_settings()
+    if settings.DISABLE_RUNTIME_ML_TRAINING:
+        raise ConflictError(
+            "Online ML training is disabled in the lightweight 1 GiB AWS sandbox profile "
+            "to protect real-time fraud scoring memory. Run scripts/train_models.py locally "
+            "or via GitHub Actions CI and deploy verified SHA-256 model artifacts."
+        )
     artifacts_dir = Path(settings.ML_ARTIFACTS_DIR)
 
     # Offload CPU-bound training strictly to worker thread (never block FastAPI event loop!)

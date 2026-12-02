@@ -1,3 +1,7 @@
+# Dedicated EC2 Runtime Role: FinGuardAI-EC2-InstanceRole
+# Least-privilege access to AWS SSM (management + Standard Parameter Store secrets) and private S3 artifacts.
+# NEVER attaches AdministratorAccess.
+
 data "aws_iam_policy_document" "ec2_assume" {
   statement {
     actions = ["sts:AssumeRole"]
@@ -9,7 +13,7 @@ data "aws_iam_policy_document" "ec2_assume" {
 }
 
 resource "aws_iam_role" "ec2_instance" {
-  name               = "${var.project_name}-${var.environment}-ec2-role"
+  name               = "FinGuardAI-EC2-InstanceRole"
   assume_role_policy = data.aws_iam_policy_document.ec2_assume.json
   tags               = var.tags
 }
@@ -33,6 +37,19 @@ data "aws_iam_policy_document" "ec2_least_privilege" {
   }
 
   statement {
+    sid = "DecryptSSMManagedKMSKey"
+    actions = [
+      "kms:Decrypt"
+    ]
+    resources = ["*"]
+    condition {
+      test     = "StringEquals"
+      variable = "kms:ViaService"
+      values   = ["ssm.${var.aws_region}.amazonaws.com"]
+    }
+  }
+
+  statement {
     sid = "PrivateS3BucketAccess"
     actions = [
       "s3:GetObject",
@@ -45,26 +62,16 @@ data "aws_iam_policy_document" "ec2_least_privilege" {
       "${var.s3_bucket_arn}/*"
     ]
   }
-
-  statement {
-    sid = "CloudWatchLogsWrite"
-    actions = [
-      "logs:CreateLogStream",
-      "logs:PutLogEvents",
-      "logs:DescribeLogStreams"
-    ]
-    resources = ["${var.log_group_arn}:*"]
-  }
 }
 
 resource "aws_iam_role_policy" "ec2_least_privilege" {
-  name   = "${var.project_name}-${var.environment}-ec2-policy"
+  name   = "${var.project_name}-${var.environment}-ec2-runtime-policy"
   role   = aws_iam_role.ec2_instance.id
   policy = data.aws_iam_policy_document.ec2_least_privilege.json
 }
 
 resource "aws_iam_instance_profile" "this" {
-  name = "${var.project_name}-${var.environment}-instance-profile"
+  name = "FinGuardAI-EC2-InstanceProfile"
   role = aws_iam_role.ec2_instance.name
   tags = var.tags
 }
@@ -74,7 +81,6 @@ variable "environment" { type = string }
 variable "aws_region" { type = string }
 variable "account_id" { type = string }
 variable "s3_bucket_arn" { type = string }
-variable "log_group_arn" { type = string }
 variable "tags" {
   type    = map(string)
   default = {}
@@ -82,3 +88,4 @@ variable "tags" {
 
 output "instance_profile_name" { value = aws_iam_instance_profile.this.name }
 output "instance_role_arn" { value = aws_iam_role.ec2_instance.arn }
+output "instance_role_name" { value = aws_iam_role.ec2_instance.name }

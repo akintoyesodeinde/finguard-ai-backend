@@ -1,4 +1,4 @@
-name: FinGuard AI Backend CI/CD
+name: FinGuard AI Backend CI
 
 on:
   push:
@@ -11,7 +11,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: finguard-backend-${{ github.ref }}
+  group: finguard-backend-ci-${{ github.ref }}
   cancel-in-progress: true
 
 env:
@@ -112,7 +112,7 @@ jobs:
       - name: Apply Alembic migrations (0001 -> head) on fresh MySQL 8.4
         run: uv run alembic upgrade head
 
-      - name: Train reproducible ML models if artifacts absent
+      - name: Verify pre-trained ML artifacts exist
         run: |
           if [ ! -f ml/artifacts/manifest.json ]; then
             uv run python scripts/train_models.py --rows 8000 --seed 42
@@ -130,8 +130,8 @@ jobs:
           name: backend-coverage-xml
           path: coverage.xml
 
-  terraform-validate:
-    name: Terraform Format & Offline Validation
+  terraform-and-deploy-validate:
+    name: Terraform, AWS Compose & Deploy Script Validation
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository
@@ -151,9 +151,24 @@ jobs:
           terraform init -backend=false -input=false
           terraform validate
 
+      - name: Validate lightweight AWS Docker Compose schema
+        run: |
+          touch infrastructure/deployment/.env
+          trap 'rm -f infrastructure/deployment/.env' EXIT
+          REDIS_PASSWORD=ci_dummy_redis \
+          BACKEND_IMAGE=akintoyesodeinde/finguard-ai-backend:sha-000000000000 \
+          FRONTEND_IMAGE=akintoyesodeinde/finguard-ai-frontend:sha-000000000000 \
+            docker compose -f infrastructure/deployment/compose.aws.yaml config --quiet
+
+      - name: Shell syntax check on deployment scripts
+        run: |
+          for script in infrastructure/deployment/*.sh; do
+            bash -n "$script"
+          done
+
   build-scan-publish:
     name: Build, Trivy Scan & Publish Backend Image
-    needs: [lint-type-security, unit-ml-and-integration-tests, terraform-validate]
+    needs: [lint-type-security, unit-ml-and-integration-tests, terraform-and-deploy-validate]
     runs-on: ubuntu-24.04
     env:
       IMAGE_NAME: ${{ vars.DOCKERHUB_USERNAME || 'akintoyesodeinde' }}/finguard-ai-backend
@@ -171,10 +186,11 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@b5ca514318bd6ebac0fb2aedd5d36ec1b5c232a2 # v3.10.0
 
-      - name: Build local Docker image for vulnerability scanning
+      - name: Build local linux/amd64 Docker image for vulnerability scanning
         uses: docker/build-push-action@471d1dc4e07e5cdedd4c2171150001c434f0b7a4 # v6.15.0
         with:
           context: .
+          platforms: linux/amd64
           load: true
           tags: ${{ env.IMAGE_NAME }}:${{ steps.meta.outputs.tag }}
           cache-from: type=gha
@@ -189,53 +205,29 @@ jobs:
           severity: HIGH,CRITICAL
 
       - name: Log in to Docker Hub (main branch only)
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && env.HAS_DOCKERHUB_TOKEN == 'true'
+        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && env.HAS_DOCKERHUB_TOKEN == 'true'
         uses: docker/login-action@74a5d142397b4f367a81961eba4e8cd7edddf772 # v3.4.0
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Push immutable backend image to Docker Hub
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && env.HAS_DOCKERHUB_TOKEN == 'true'
+        id: push
+        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && env.HAS_DOCKERHUB_TOKEN == 'true'
         uses: docker/build-push-action@471d1dc4e07e5cdedd4c2171150001c434f0b7a4 # v6.15.0
         with:
           context: .
+          platforms: linux/amd64
           push: true
           tags: |
             ${{ env.IMAGE_NAME }}:${{ steps.meta.outputs.tag }}
             ${{ env.IMAGE_NAME }}:latest
           cache-from: type=gha
 
-  deploy-sandbox:
-    name: Deploy Backend to AWS Sandbox (GitHub OIDC + SSM Lock)
-    needs: [build-scan-publish]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.ENABLE_AWS_SANDBOX_DEPLOY == 'true'
-    runs-on: ubuntu-24.04
-    environment: sandbox
-    env:
-      IMAGE_NAME: ${{ vars.DOCKERHUB_USERNAME || 'akintoyesodeinde' }}/finguard-ai-backend
-    permissions:
-      id-token: write
-      contents: read
-    steps:
-      - name: Configure AWS credentials via GitHub OIDC (zero static AWS keys)
-        uses: aws-actions/configure-aws-credentials@ececac1a45f3b08a01d2dd070d28d111c5fe6722 # v4.1.0
-        with:
-          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
-          aws-region: ${{ vars.AWS_REGION || 'us-east-1' }}
-          role-session-name: finguard-backend-deploy
-
-      - name: Trigger locked SSM rollout, Alembic migration & health verification
-        env:
-          DEPLOY_IMAGE: ${{ env.IMAGE_NAME }}:${{ needs.build-scan-publish.outputs.image_tag }}
-          INSTANCE_ID: ${{ vars.AWS_SANDBOX_INSTANCE_ID }}
+      - name: Record image publication summary
         run: |
-          COMMAND_ID=$(aws ssm send-command \
-            --instance-ids "$INSTANCE_ID" \
-            --document-name "AWS-RunShellScript" \
-            --comment "FinGuard AI backend deploy ${DEPLOY_IMAGE}" \
-            --parameters "commands=[\"/opt/finguard-ai/infrastructure/deployment/deploy-lock.sh backend ${DEPLOY_IMAGE}\"]" \
-            --query "Command.CommandId" \
-            --output text)
-          aws ssm wait command-executed --command-id "$COMMAND_ID" --instance-id "$INSTANCE_ID"
-          aws ssm get-command-invocation --command-id "$COMMAND_ID" --instance-id "$INSTANCE_ID"
+          if [ "${HAS_DOCKERHUB_TOKEN}" = "true" ] && [ "${GITHUB_REF}" = "refs/heads/main" ]; then
+            echo "Published ${IMAGE_NAME}:${{ steps.meta.outputs.tag }} (digest: ${{ steps.push.outputs.digest }})" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Docker image built and Trivy-scanned locally (${IMAGE_NAME}:${{ steps.meta.outputs.tag }}). Configure DOCKERHUB_USERNAME and DOCKERHUB_TOKEN secrets to publish." >> "$GITHUB_STEP_SUMMARY"
+          fi
