@@ -19,13 +19,13 @@
     "val_fraud": 31,
     "test_fraud": 33
   },
-  "reference_stats_path": "C:\\Users\\LENOVO\\FinguardAI\\finguard-ai-backend\\ml\\artifacts\\reference_stats_v1.0.0.json",
+  "reference_stats_path": "ml/artifacts/reference_stats_v1.0.0.json",
   "models": {
     "logistic_regression": {
       "model_name": "finguard-logistic-regression",
       "version": "logistic-v1.0.0",
       "algorithm": "LOGISTIC_REGRESSION",
-      "artifact_path": "C:\\Users\\LENOVO\\FinguardAI\\finguard-ai-backend\\ml\\artifacts\\logistic_regression_v1.0.0.joblib",
+      "artifact_path": "ml/artifacts/logistic_regression_v1.0.0.joblib",
       "artifact_checksum": "96452c58ff87fbbb0b2b00a6e5f9d2086ffa53cd207dd6fee406abd5cf59d1c0",
       "mlflow_run_id": "3242dd76ccb8492da3dc2a23232b081e",
       "metrics": {
@@ -68,7 +68,7 @@
       "model_name": "finguard-random-forest",
       "version": "rf-v1.0.0",
       "algorithm": "RANDOM_FOREST",
-      "artifact_path": "C:\\Users\\LENOVO\\FinguardAI\\finguard-ai-backend\\ml\\artifacts\\random_forest_v1.0.0.joblib",
+      "artifact_path": "ml/artifacts/random_forest_v1.0.0.joblib",
       "artifact_checksum": "46792dfdea8f43d160bb3c381b482582794e6614deaae13965a6b732e7089430",
       "mlflow_run_id": "5a5c5c0db4204fbdace558f8d45c048f",
       "metrics": {
@@ -111,7 +111,7 @@
       "model_name": "finguard-xgboost",
       "version": "xgboost-v1.0.0",
       "algorithm": "XGBOOST",
-      "artifact_path": "C:\\Users\\LENOVO\\FinguardAI\\finguard-ai-backend\\ml\\artifacts\\xgboost_v1.0.0.ubj",
+      "artifact_path": "ml/artifacts/xgboost_v1.0.0.ubj",
       "artifact_checksum": "095873225c1caff1dd32743c669a7a2da992360d9a529b65f147b1a6896500e4",
       "mlflow_run_id": "bd13aa2ec8bc426ca0a6ab72f95f51db",
       "metrics": {
@@ -154,7 +154,7 @@
       "model_name": "finguard-isolation-forest",
       "version": "isoforest-v1.0.0",
       "algorithm": "ISOLATION_FOREST",
-      "artifact_path": "C:\\Users\\LENOVO\\FinguardAI\\finguard-ai-backend\\ml\\artifacts\\isolation_forest_v1.0.0.joblib",
+      "artifact_path": "ml/artifacts/isolation_forest_v1.0.0.joblib",
       "artifact_checksum": "349b18f179f91b7ce3b0dcfda1218574d3deb5c2f55437abf43477468ad6ca38",
       "mlflow_run_id": "ad80f1e2cf404261a903502c735cc245",
       "score_bounds": {

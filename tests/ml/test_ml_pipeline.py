@@ -88,16 +88,15 @@ def test_trained_artifacts_verify_checksum_predict_and_explain_shap() -> None:
     # Tampered checksum must be rejected
     manifest = engine.get_manifest()
     assert manifest is not None
-    xgb_path = Path(manifest["models"]["xgboost"]["artifact_path"])
+    xgb_path = engine._resolve_artifact_path(manifest["models"]["xgboost"]["artifact_path"])
     assert verify_artifact_checksum(xgb_path, "0" * 64) is False
 
 
 @pytest.mark.ml
 def test_drift_monitoring_detects_shifted_distribution() -> None:
     engine = FraudMLInferenceEngine(artifacts_dir=Path("ml/artifacts"))
-    manifest = engine.get_manifest()
-    assert manifest is not None
-    ref_path = manifest["reference_stats_path"]
+    ref_path = engine.resolve_reference_stats_path()
+    assert ref_path is not None
 
     shifted = pd.DataFrame(
         [

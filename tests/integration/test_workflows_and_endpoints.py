@@ -135,9 +135,11 @@ async def test_all_domain_workflows_rules_cases_analytics_reports_simulations_an
             json={
                 "code": f"WF_HIGH_AMT_{suffix.upper()[:4]}",
                 "name": "WF High Amount",
-                "conditions_json": {"field": "amount_minor", "op": "gte", "value": 10000000},
-                "weight": 45.0,
+                "conditions_json": {"field": "amount_minor", "op": "gte", "value": 50000000},
+                "weight": 85.0,
                 "priority": 10,
+                "is_mandatory_override": True,
+                "override_recommendation": "DECLINE",
             },
             headers=csrf,
         )
