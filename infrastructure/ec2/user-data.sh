@@ -23,9 +23,9 @@ APP_DIR="/opt/finguard-ai"
 
 echo "[finguard-bootstrap] $(date -u +%Y-%m-%dT%H:%M:%SZ) Starting idempotent bootstrap for $${PROJECT_NAME}-$${ENVIRONMENT}"
 
-# 1. Update OS packages & install required tools (Docker, jq, util-linux/flock, curl)
+# 1. Update OS packages & install required tools (Docker, jq, util-linux/flock; AL2023 preinstalls curl-minimal)
 dnf update -y --security || true
-dnf install -y docker jq util-linux curl ca-certificates
+dnf install -y docker jq util-linux ca-certificates
 
 # 2. Install Docker Compose v2 CLI plugin (idempotent)
 COMPOSE_BIN="/usr/libexec/docker/cli-plugins/docker-compose"
@@ -113,11 +113,22 @@ cat <<EOF > "$${APP_DIR}/deployment/sync-ssm-env.sh"
 #!/usr/bin/env bash
 set -euo pipefail
 umask 077
+APP_DIR="$${APP_DIR}"
+PROJECT_NAME="$${PROJECT_NAME}"
+ENVIRONMENT="$${ENVIRONMENT}"
+AWS_REGION="$${AWS_REGION}"
+S3_BUCKET="$${S3_BUCKET}"
+RDS_ENDPOINT="$${RDS_ENDPOINT}"
+RDS_PORT="$${RDS_PORT}"
+RDS_DB_NAME="$${RDS_DB_NAME}"
+EOF
+
+cat <<'SYNCEOF' >> "$${APP_DIR}/deployment/sync-ssm-env.sh"
 ENV_FILE="$${APP_DIR}/.env"
 TMP_FILE="$${APP_DIR}/.env.tmp"
 PREFIX="/$${PROJECT_NAME}/$${ENVIRONMENT}/"
 
-cat <<HEADER > "\$TMP_FILE"
+cat <<HEADER > "$TMP_FILE"
 # Auto-generated from AWS SSM Parameter Store (Standard Tier)
 APP_ENV=sandbox
 SANDBOX_MODE=true
@@ -140,28 +151,28 @@ HEADER
 
 aws ssm get-parameters-by-path \
   --region "$${AWS_REGION}" \
-  --path "\$PREFIX" \
+  --path "$PREFIX" \
   --with-decryption \
   --recursive \
   --query 'Parameters[*].[Name,Value]' \
-  --output text 2>/dev/null | while IFS=\$'\t' read -r key value; do
-    [ -z "\$key" ] && continue
-    short_key="\${key#\$PREFIX}"
-    short_key="\${short_key^^}"
-    short_key="\${short_key//\//_}"
-    printf '%s=%s\n' "\$short_key" "\$value" >> "\$TMP_FILE"
+  --output text 2>/dev/null | while IFS=$'\t' read -r key value; do
+    [ -z "$key" ] && continue
+    short_key="$${key#$PREFIX}"
+    short_key="$${short_key^^}"
+    short_key="$${short_key//\//_}"
+    printf '%s=%s\n' "$short_key" "$value" >> "$TMP_FILE"
 done
 
 # Optional read-only Docker Hub login if private images are configured via SSM
-if grep -q '^DOCKERHUB_READ_TOKEN=' "\$TMP_FILE" && grep -q '^DOCKERHUB_USERNAME=' "\$TMP_FILE"; then
-  DH_USER=\$(grep '^DOCKERHUB_USERNAME=' "\$TMP_FILE" | head -n1 | cut -d= -f2-)
-  DH_TOK=\$(grep '^DOCKERHUB_READ_TOKEN=' "\$TMP_FILE" | head -n1 | cut -d= -f2-)
-  echo "\$DH_TOK" | docker login -u "\$DH_USER" --password-stdin >/dev/null 2>&1 || true
+if grep -q '^DOCKERHUB_READ_TOKEN=' "$TMP_FILE" && grep -q '^DOCKERHUB_USERNAME=' "$TMP_FILE"; then
+  DH_USER=$(grep '^DOCKERHUB_USERNAME=' "$TMP_FILE" | head -n1 | cut -d= -f2-)
+  DH_TOK=$(grep '^DOCKERHUB_READ_TOKEN=' "$TMP_FILE" | head -n1 | cut -d= -f2-)
+  echo "$DH_TOK" | docker login -u "$DH_USER" --password-stdin >/dev/null 2>&1 || true
 fi
 
-mv "\$TMP_FILE" "\$ENV_FILE"
-chmod 600 "\$ENV_FILE"
-EOF
+mv "$TMP_FILE" "$ENV_FILE"
+chmod 600 "$ENV_FILE"
+SYNCEOF
 chmod 700 "$${APP_DIR}/deployment/sync-ssm-env.sh"
 
 # 11. Sync secrets from SSM Parameter Store (safe even if app secrets are populated right after apply)

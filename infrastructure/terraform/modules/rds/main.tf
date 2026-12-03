@@ -19,7 +19,7 @@ resource "aws_db_parameter_group" "mysql84" {
 
   parameter {
     name  = "time_zone"
-    value = "+00:00"
+    value = "UTC"
   }
 
   parameter {
