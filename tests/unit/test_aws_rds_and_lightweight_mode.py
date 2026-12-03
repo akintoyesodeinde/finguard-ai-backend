@@ -59,3 +59,34 @@ def test_rds_tls_ssl_context_verification_and_missing_bundle_fails_closed(
     # Clean up cache
     monkeypatch.delenv("DB_SSL_CA", raising=False)
     get_settings.cache_clear()
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_sandbox_demo_accounts_endpoint_gated_by_sandbox_mode(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.modules.identity.presentation.router import auth_sandbox_demo_accounts
+
+    monkeypatch.setenv("SANDBOX_MODE", "true")
+    monkeypatch.setenv("ALLOW_LOCAL_DEMO_PASSWORD_LOGIN", "true")
+    monkeypatch.setenv("SANDBOX_DEMO_PASSWORD", "SandboxUnitTestPw99")
+    get_settings.cache_clear()
+
+    res = await auth_sandbox_demo_accounts()
+    assert res["enabled"] is True
+    assert len(res["accounts"]) == 7
+    assert res["accounts"][0]["email"] == "admin@finguard.example"
+    assert res["accounts"][0]["password"] == "SandboxUnitTestPw99"
+    assert res["accounts"][-1]["email"] == "demo@finguard.example"
+
+    monkeypatch.setenv("ALLOW_LOCAL_DEMO_PASSWORD_LOGIN", "false")
+    get_settings.cache_clear()
+    disabled = await auth_sandbox_demo_accounts()
+    assert disabled["enabled"] is False
+    assert disabled["accounts"] == []
+
+    monkeypatch.delenv("SANDBOX_MODE", raising=False)
+    monkeypatch.delenv("ALLOW_LOCAL_DEMO_PASSWORD_LOGIN", raising=False)
+    monkeypatch.delenv("SANDBOX_DEMO_PASSWORD", raising=False)
+    get_settings.cache_clear()

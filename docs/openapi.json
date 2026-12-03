@@ -148,6 +148,30 @@
         }
       }
     },
+    "/api/v1/auth/sandbox-demo-accounts": {
+      "get": {
+        "tags": [
+          "Authentication & Identity"
+        ],
+        "summary": "Auth Sandbox Demo Accounts",
+        "description": "Return seeded demo usernames & sandbox password strictly in controlled sandbox mode.",
+        "operationId": "auth_sandbox_demo_accounts_api_v1_auth_sandbox_demo_accounts_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Auth Sandbox Demo Accounts Api V1 Auth Sandbox Demo Accounts Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/auth/sandbox-login": {
       "post": {
         "tags": [

@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import json
 import uuid
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Depends, Query, Request, Response, status
@@ -240,6 +242,50 @@ async def auth_callback(
     )
     _set_session_cookies(redirect_resp, raw_session, raw_csrf)
     return redirect_resp
+
+
+@router.get("/auth/sandbox-demo-accounts")
+async def auth_sandbox_demo_accounts() -> dict[str, Any]:
+    """Return seeded demo usernames & sandbox password strictly in controlled sandbox mode."""
+    settings = get_settings()
+    if not (settings.SANDBOX_MODE and settings.ALLOW_LOCAL_DEMO_PASSWORD_LOGIN):
+        return {"enabled": False, "accounts": []}
+
+    demo_password = settings.SANDBOX_DEMO_PASSWORD.strip()
+    if not demo_password:
+        creds_path = Path(settings.LOCAL_STORAGE_PATH) / "sandbox_demo_credentials.json"
+        if creds_path.is_file():
+            try:
+                raw = json.loads(creds_path.read_text(encoding="utf-8"))
+                demo_password = str(raw.get("demo_password_generated") or "").strip()
+            except Exception:
+                demo_password = ""
+
+    if not demo_password:
+        return {"enabled": False, "accounts": []}
+
+    seeded_roles = [
+        ("admin@finguard.example", "Institution Admin", "INSTITUTION_ADMIN"),
+        ("risk@finguard.example", "Risk Manager", "RISK_MANAGER"),
+        ("analyst@finguard.example", "Fraud Analyst", "FRAUD_ANALYST"),
+        ("compliance@finguard.example", "Compliance Officer", "COMPLIANCE_OFFICER"),
+        ("ml@finguard.example", "ML Engineer", "ML_ENGINEER"),
+        ("auditor@finguard.example", "Auditor", "AUDITOR"),
+        ("demo@finguard.example", "Demo Viewer", "DEMO_VIEWER"),
+    ]
+    return {
+        "enabled": True,
+        "environment": "SANDBOX",
+        "accounts": [
+            {
+                "email": email,
+                "role_label": label,
+                "role_code": role_code,
+                "password": demo_password,
+            }
+            for email, label, role_code in seeded_roles
+        ],
+    }
 
 
 @router.post("/auth/sandbox-login")

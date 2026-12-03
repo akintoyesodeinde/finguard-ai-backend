@@ -88,6 +88,7 @@ class Settings(BaseSettings):
     OIDC_AUDIENCE: str = "finguard-web"
     FRONTEND_BASE_URL: str = "http://localhost:8088"
     ALLOW_LOCAL_DEMO_PASSWORD_LOGIN: bool = True
+    SANDBOX_DEMO_PASSWORD: str = ""  # noqa: S105
 
     # Paystack Test Mode ONLY
     PAYSTACK_SECRET_KEY: str = "sk_test_sandbox_placeholder"  # noqa: S105
