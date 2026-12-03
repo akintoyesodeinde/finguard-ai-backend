@@ -4,11 +4,14 @@
 # ZERO permanent AWS access keys stored in GitHub Actions.
 
 resource "aws_iam_openid_connect_provider" "github" {
-  count           = var.create_oidc_provider ? 1 : 0
-  url             = "https://token.actions.githubusercontent.com"
-  client_id_list  = ["sts.amazonaws.com"]
-  thumbprint_list = ["6938fd4d98bab03faadb97b34396831e3780aea1"]
-  tags            = var.tags
+  count          = var.create_oidc_provider ? 1 : 0
+  url            = "https://token.actions.githubusercontent.com"
+  client_id_list = ["sts.amazonaws.com"]
+  thumbprint_list = [
+    "6938fd4d98bab03faadb97b34396831e3780aea1",
+    "1c58a3a8518e8759bf075b76b750d4f2df264fcd"
+  ]
+  tags = var.tags
 }
 
 locals {
@@ -38,11 +41,13 @@ data "aws_iam_policy_document" "backend_trust" {
     }
 
     condition {
-      test     = "StringEquals"
+      test     = "StringLike"
       variable = "token.actions.githubusercontent.com:sub"
       values = [
         "repo:${var.github_owner}/${var.backend_repo}:environment:${var.github_environment}",
-        "repo:${var.github_owner}/${var.backend_repo}:ref:refs/heads/main"
+        "repo:${var.github_owner}@*/${var.backend_repo}@*:environment:${var.github_environment}",
+        "repo:${var.github_owner}/${var.backend_repo}:ref:refs/heads/main",
+        "repo:${var.github_owner}@*/${var.backend_repo}@*:ref:refs/heads/main"
       ]
     }
   }
@@ -73,11 +78,13 @@ data "aws_iam_policy_document" "frontend_trust" {
     }
 
     condition {
-      test     = "StringEquals"
+      test     = "StringLike"
       variable = "token.actions.githubusercontent.com:sub"
       values = [
         "repo:${var.github_owner}/${var.frontend_repo}:environment:${var.github_environment}",
-        "repo:${var.github_owner}/${var.frontend_repo}:ref:refs/heads/main"
+        "repo:${var.github_owner}@*/${var.frontend_repo}@*:environment:${var.github_environment}",
+        "repo:${var.github_owner}/${var.frontend_repo}:ref:refs/heads/main",
+        "repo:${var.github_owner}@*/${var.frontend_repo}@*:ref:refs/heads/main"
       ]
     }
   }

@@ -113,21 +113,25 @@ jobs:
             --output text)
 
           echo "Dispatched SSM CommandId: ${COMMAND_ID}"
-          aws ssm wait command-executed \
-            --region "${AWS_REGION}" \
-            --command-id "${COMMAND_ID}" \
-            --instance-id "${AWS_SANDBOX_INSTANCE_ID}" || true
+          STATUS="Pending"
+          for attempt in $(seq 1 60); do
+            sleep 10
+            INVOCATION=$(aws ssm get-command-invocation \
+              --region "${AWS_REGION}" \
+              --command-id "${COMMAND_ID}" \
+              --instance-id "${AWS_SANDBOX_INSTANCE_ID}" \
+              --output json 2>/dev/null || echo '{"Status":"Pending"}')
+            STATUS=$(echo "${INVOCATION}" | jq -r '.Status // "Pending"')
+            echo "Poll ${attempt}/60: SSM Status=${STATUS}"
+            case "${STATUS}" in
+              Pending|InProgress|Delayed) continue ;;
+              *) break ;;
+            esac
+          done
 
-          INVOCATION=$(aws ssm get-command-invocation \
-            --region "${AWS_REGION}" \
-            --command-id "${COMMAND_ID}" \
-            --instance-id "${AWS_SANDBOX_INSTANCE_ID}" \
-            --output json)
-
-          STATUS=$(echo "${INVOCATION}" | jq -r '.Status')
           echo "=== SSM Remote Output (Status: ${STATUS}) ==="
-          echo "${INVOCATION}" | jq -r '.StandardOutputContent'
-          ERR_OUT=$(echo "${INVOCATION}" | jq -r '.StandardErrorContent')
+          echo "${INVOCATION}" | jq -r '.StandardOutputContent // ""'
+          ERR_OUT=$(echo "${INVOCATION}" | jq -r '.StandardErrorContent // ""')
           if [ -n "${ERR_OUT}" ]; then
             echo "=== SSM Remote Stderr ===" >&2
             echo "${ERR_OUT}" >&2
